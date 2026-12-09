@@ -10,53 +10,42 @@ Style rules taken from the game's pet images:
 """
 import sys, math
 from petkit import Pet, V
+from facepaint import paint_face
 
 DARK = (0.08, 0.05, 0.06); WHITE = (1, 1, 1)
 
 
-def cube_face(p, W, D, zc, body, iris, glow_iris=False, sclera=WHITE, lid=None, ex=0.4, ez=0.06, es=1.22, mouth=DARK):
-    """Face on the front (-Y) side of a rounded cube of width W, depth D, centred at height zc."""
-    yf = -D / 2
-    lid = lid or body
-    for s in (1, -1):
-        c = V(s * ex, yf, zc + ez)
-        p.ell(f"EyeRim{s}", c + V(0, 0.005, 0), (0.29 * es, 0.06, 0.3 * es), DARK)
-        p.ell(f"Eye{s}", c + V(0, -0.012, 0), (0.26 * es, 0.06, 0.27 * es), sclera)
-        p.ell(f"Iris{s}", c + V(-s * 0.035 * es, -0.03, -0.02), (0.2 * es, 0.05, 0.21 * es), iris, glow=glow_iris)
-        p.ell(f"Pupil{s}", c + V(-s * 0.04 * es, -0.05, -0.03), (0.1 * es, 0.04, 0.11 * es), DARK)
-        p.ell(f"Glint{s}", c + V(-s * 0.08 * es, -0.075, 0.08 * es), (0.07 * es, 0.03, 0.07 * es), WHITE, seg=16, ring=8)
-        p.ell(f"Glint2{s}", c + V(s * 0.03 * es, -0.075, -0.1 * es), (0.035 * es, 0.02, 0.035 * es), WHITE, seg=12, ring=6)
-        # flat lid across the top of the eye, tilted down toward the nose: the "determined" look
-        p.rbox(f"Lid{s}", c + V(0, -0.02, 0.25 * es), (0.62 * es, 0.08, 0.2 * es), lid, e=0.5, rot=(0, -s * 0.22, 0), seg=24, ring=12)
-        p.rbox(f"LidLine{s}", c + V(0, -0.055, 0.16 * es), (0.52 * es, 0.04, 0.035), DARK, e=0.6, rot=(0, -s * 0.22, 0), seg=16, ring=8)
-    nz = zc - 0.22
-    p.ell("Nose", V(0, yf - 0.04, nz), (0.065, 0.045, 0.045), DARK, seg=16, ring=8)
-    for s in (1, -1):   # ":3" mouth, two little arcs under the nose
-        p.tube(f"Mouth{s}", [V(0, yf - 0.03, nz - 0.03), V(s * 0.04, yf - 0.035, nz - 0.1), V(s * 0.1, yf - 0.03, nz - 0.07)],
-               lambda t: 0.014, mouth, n=10, K=6)
-
-
 def bow_tie(p, c, col, knot=None):
+    """Puffy bow: two rounded lobes that widen outward, a fold crease each and a round knot."""
     knot = knot or col
+    dk = tuple(x * 0.72 for x in col)
     for s in (1, -1):
-        p.rbox(f"Bow{s}", c + V(s * 0.2, 0.02, 0), (0.34, 0.12, 0.3), col, e=0.55, rot=(0, s * 0.18, 0), seg=24, ring=12)
-        p.rbox(f"BowFold{s}", c + V(s * 0.21, -0.04, 0), (0.05, 0.04, 0.2), tuple(x * 0.75 for x in col), e=0.6, rot=(0, s * 0.18, 0), seg=12, ring=6)
-    p.rbox("Knot", c + V(0, -0.04, 0), (0.15, 0.12, 0.17), knot, e=0.5, seg=16, ring=8)
+        ctrl = [c + V(s * 0.04, 0, 0), c + V(s * 0.2, 0, 0.01), c + V(s * 0.34, 0, 0.02)]
+        p.tube(f"Bow{s}", ctrl, lambda t: 0.06 + 0.12 * math.sin(math.pi * (0.15 + 0.7 * t)) ** 0.6 * min(1, (1 - t) * 6 + 0.35),
+               col, n=14, K=18, flat=0.55)
+        p.tube(f"BowCrease{s}", [c + V(s * 0.12, -0.08, 0.06), c + V(s * 0.2, -0.085, 0.0), c + V(s * 0.12, -0.08, -0.06)],
+               lambda t: 0.012, dk, n=8, K=6)
+    p.ell("Knot", c + V(0, -0.03, 0), (0.08, 0.07, 0.085), knot, seg=16, ring=10)
 
 
-def fox_body(p, col, belly, ear_in, ear_tip, foot, W=1.6, D=1.4, H=1.45, glow_tips=False):
-    zc = 0.2 + H / 2
-    p.rbox("Body", V(0, 0, zc), (W, D, H), col, e=0.36, seg=48, ring=24)
-    # white cheeks/chest on the lower front, like a fox's face mask
-    p.rbox("Belly", V(0, -D / 2 + 0.02, zc - 0.4), (W * 0.62, 0.12, H * 0.3), belly, e=0.5, seg=32, ring=16)
+def soft_ear(p, nm, base, tip, r0, col, inner=None, tipcol=None, glow_tip=False, flat=0.42):
+    """Soft rounded-triangle ear: a flattened tube that tapers to a rounded point."""
+    rf = lambda t: r0 * (1 - t) ** 0.85 + 0.035
+    ctrl = [base, base + (tip - base) * 0.5 + V(0, 0.02, 0), tip]
+    p.tube(nm, ctrl, rf, col, 0.0, 0.62 if tipcol else 1.0, n=16, K=20, flat=flat)
+    if tipcol: p.tube(nm + "Tip", ctrl, lambda t: rf(t) * 1.02, tipcol, 0.6, 1.0, n=10, K=20, flat=flat, glow=glow_tip)
+    if inner:
+        ic = [b + V(0, -r0 * flat * 0.55, 0) for b in ctrl]
+        p.tube(nm + "In", ic, lambda t: (r0 * 0.62) * (1 - t) ** 0.85 + 0.02, inner, 0.05, 0.8, n=12, K=16, flat=flat * 0.6)
+
+
+def fox_body(p, col, ear_in, ear_tip, foot, face_img, W=1.6, D=1.4, H=1.45, glow_tips=False):
+    zc = 0.2 + H / 2; E = 0.36
+    p.rbox("Body", V(0, 0, zc), (W, D, H), col, e=E, seg=48, ring=24)
+    p.face_patch("Face", V(0, 0, zc), (W, D, H), E, face_img)
     for s in (1, -1):
-        p.rbox(f"Cheek{s}", V(s * W * 0.33, -D / 2 + 0.04, zc - 0.33), (0.4, 0.1, 0.28), belly, e=0.55, rot=(0, -s * 0.35, 0), seg=24, ring=12)
-        # pointy ears on the top corners
-        b = V(s * 0.48, 0.0, zc + H / 2 - 0.12)
-        tip = b + V(s * 0.24, 0.02, 0.66)
-        p.cone(f"Ear{s}", b, tip, 0.4, 0.0, col, seg=20, squash=0.42)
-        p.cone(f"EarIn{s}", b + V(0, -0.1, 0.05), b + (tip - b) * 0.75 + V(0, -0.09, 0), 0.24, 0.0, ear_in, seg=20, squash=0.3)
-        p.cone(f"EarTip{s}", b + (tip - b) * 0.68, tip + (tip - b).normalized() * 0.02, 0.13, 0.0, ear_tip, seg=20, squash=0.44, glow=glow_tips)
+        b = V(s * 0.45, 0.05, zc + H / 2 - 0.16)
+        soft_ear(p, f"Ear{s}", b, b + V(s * 0.2, 0.0, 0.62), 0.34, col, inner=ear_in, tipcol=ear_tip, glow_tip=glow_tips)
         for fy in (-1, 1):    # stub feet
             p.rbox(f"Foot{s}{fy}", V(s * 0.45, fy * 0.38, 0.14), (0.38, 0.4, 0.28), foot, e=0.45, seg=24, ring=12)
     return zc
@@ -66,9 +55,9 @@ def CubeFox():
     p = Pet("CubeFox", "Common")
     OR, CREAM, DKB, BLUE = (0.95, 0.45, 0.12), (1.0, 0.95, 0.88), (0.32, 0.15, 0.08), (0.15, 0.55, 1.0)
     W, D, H = 1.65, 1.4, 1.4
-    zc = fox_body(p, OR, CREAM, (1.0, 0.75, 0.7), DKB, DKB, W, D, H)
-    cube_face(p, W, D, zc, OR, BLUE, ez=0.08)
-    bow_tie(p, V(0, -D / 2 - 0.06, zc - 0.58), (0.2, 0.72, 0.32))
+    face = paint_face(OR, BLUE, mask=CREAM, nose=(0.15, 0.08, 0.08))
+    zc = fox_body(p, OR, (1.0, 0.8, 0.75), DKB, DKB, face, W, D, H)
+    bow_tie(p, V(0, -D / 2 - 0.05, zc - 0.6), (0.2, 0.72, 0.32))
     # big fluffy tail curling up behind, with a white tip
     ctrl = [V(0.1, D / 2 - 0.15, 0.5), V(0.45, D / 2 + 0.35, 0.75), V(0.6, D / 2 + 0.45, 1.45), V(0.35, D / 2 + 0.3, 1.95)]
     prof = lambda t: 0.16 + 0.24 * math.sin(math.pi * min(t, 0.999) ** 0.75)
@@ -80,11 +69,11 @@ def CubeFox():
 
 def SeraphFox():
     p = Pet("SeraphFox", "Mythic", glow_rgb=(0.3, 0.9, 1.0))
-    IND, LAV, GOLD, GOLD2, GL = (0.2, 0.12, 0.48), (0.82, 0.78, 1.0), (1.0, 0.72, 0.18), (1.0, 0.86, 0.45), (0.35, 0.9, 1.0)
+    IND, LAV, GOLD, GOLD2, GL = (0.3, 0.2, 0.64), (0.82, 0.78, 1.0), (1.0, 0.72, 0.18), (1.0, 0.86, 0.45), (0.35, 0.9, 1.0)
     ICE, MAG = (0.78, 0.92, 1.0), (0.95, 0.3, 0.85)
     W, D, H = 1.5, 1.3, 1.35
-    zc = fox_body(p, IND, LAV, MAG, GL, GOLD, W, D, H, glow_tips=True)
-    cube_face(p, W, D, zc, IND, GL, glow_iris=True, ez=0.12, es=0.95)
+    face = paint_face(IND, (0.25, 0.85, 1.0), mask=LAV, nose=MAG, mouth=(0.08, 0.04, 0.15), glow_iris=True)
+    zc = fox_body(p, IND, MAG, GL, GOLD, face, W, D, H, glow_tips=True)
     # gold chest gem plate instead of a bow tie
     c = V(0, -D / 2 - 0.08, zc - 0.55)
     p.torus("GemFrame", c, 0.15, 0.04, GOLD, rot=(math.pi / 2, 0, 0), U=24, Vn=8)
@@ -95,7 +84,6 @@ def SeraphFox():
     for k, (x, h, col) in enumerate(((0, 0.75, ICE), (-0.2, 0.5, ICE), (0.2, 0.5, ICE), (-0.36, 0.32, MAG), (0.36, 0.32, MAG))):
         p.blade(f"Crown{k}", V(x, -0.05, top - 0.1), (x * 0.6, -0.1, 1), h, 0.11, col, flat=0.6)
     p.torus("CrownBand", V(0, -0.05, top - 0.02), 0.42, 0.05, GOLD, U=32, Vn=8, rot=(0, 0, 0))
-    p.crystal("BrowGem", V(0, -D / 2 - 0.06, zc + 0.45), 0.22, 0.08, GL, rot=(math.pi / 2, 0, 0), glow=True)
     # halo: gold ring with glowing inner ring, standing behind the head
     hc = V(0, 0.55, top + 0.55)
     p.torus("Halo", hc, 0.72, 0.06, GOLD, rot=(math.pi / 2 - 0.15, 0, 0), U=56, Vn=10)

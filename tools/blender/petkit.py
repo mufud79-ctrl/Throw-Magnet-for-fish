@@ -12,8 +12,10 @@ import bpy, bmesh, math, os
 from mathutils import Vector, Matrix, Euler
 
 V = lambda x, y, z: Vector((x, y, z))
-CELLS = 8              # palette grid (8x8 cells)
-TEX = 256
+CELLS = 8              # palette grid (8x8 cells) in the bottom-left quarter of the atlas
+TEX = 1024             # atlas: palette cells (0..0.25) + painted face decal (0.25..1 square)
+PAL = 0.25
+FACE = (0.25, 0.25, 1.0, 1.0)
 
 
 def on_ell(c, r, d):
@@ -44,7 +46,7 @@ class Pet:
         rgb = tuple(round(x, 3) for x in rgb)
         if rgb not in self.colors: self.colors.append(rgb)
         i = self.colors.index(rgb)
-        return ((i % CELLS) + 0.5) / CELLS, ((i // CELLS) + 0.5) / CELLS
+        return PAL * ((i % CELLS) + 0.5) / CELLS, PAL * ((i // CELLS) + 0.5) / CELLS
 
     def _add(self, name, bm, M, rgb, glow):
         bmesh.ops.transform(bm, matrix=M, verts=bm.verts)
@@ -69,6 +71,34 @@ class Pet:
             v.co = Vector([math.copysign(abs(x) ** e, x) for x in v.co])
         M = Matrix.Translation(c) @ Euler(rot).to_matrix().to_4x4() @ Matrix.Diagonal((size[0] / 2, size[1] / 2, size[2] / 2, 1))
         return self._add(name, bm, M, rgb, glow)
+
+    def face_patch(self, name, c, size, e, img, frac=0.88, n=48, lift=0.006):
+        """Painted face decal: a grid that hugs the front (-Y) side of a rounded cube rbox(c, size, e)."""
+        import numpy as np
+        a, b, cc = size[0] / 2, size[1] / 2, size[2] / 2; p = 2.0 / e
+        self.face_img = img
+        bm = bmesh.new(); vs = []; uvs = []
+        for j in range(n + 1):
+            row = []
+            for i in range(n + 1):
+                u, v = i / n, j / n                   # v = 0 at the top
+                x = (u * 2 - 1) * a * frac; z = (1 - v * 2) * cc * frac
+                r = 1 - abs(x / a) ** p - abs(z / cc) ** p
+                y = -b * max(r, 0) ** (1 / p) - lift
+                row.append(bm.verts.new(Vector(c) + V(x, y, z)))
+            vs.append(row)
+        uvl = bm.loops.layers.uv.new("UVMap")
+        u0, v0, u1, v1 = FACE
+        for j in range(n):
+            for i in range(n):
+                f = bm.faces.new((vs[j][i], vs[j + 1][i], vs[j + 1][i + 1], vs[j][i + 1]))
+                for lp, (ii, jj) in zip(f.loops, ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j))):
+                    lp[uvl].uv = (u0 + (u1 - u0) * ii / n, v1 - (v1 - v0) * jj / n)
+        me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
+        me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+        ob = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(ob)
+        self.parts.append((ob, False))
+        return ob
 
     def ell_on(self, name, host_c, host_r, d, r, rgb, sink=0.4, glow=False, spin=0.0):
         """Flattened ellipsoid stuck onto a host ellipsoid surface (local z = surface normal)."""
@@ -146,21 +176,23 @@ class Pet:
 
     # ------------------------------------------------------------------ output
     def _palette(self):
+        import numpy as np
         img = bpy.data.images.new(f"{self.name}_Texture", TEX, TEX)
-        px = [1.0] * (TEX * TEX * 4); cs = TEX // CELLS
+        px = np.ones((TEX, TEX, 4), np.float32); cs = int(TEX * PAL) // CELLS     # rows bottom-up (Blender)
         for i, rgb in enumerate(self.colors):
             cx, cy = i % CELLS, i // CELLS
-            for y in range(cy * cs, (cy + 1) * cs):
-                for x in range(cx * cs, (cx + 1) * cs):
-                    o = (y * TEX + x) * 4; px[o:o + 3] = rgb
-        img.pixels.foreach_set(px)
+            px[cy * cs:(cy + 1) * cs, cx * cs:(cx + 1) * cs, :3] = rgb
+        if getattr(self, "face_img", None) is not None:
+            u0, v0, u1, v1 = FACE; a = self.face_img[::-1]          # top-down -> bottom-up
+            px[int(v0 * TEX):int(v0 * TEX) + a.shape[0], int(u0 * TEX):int(u0 * TEX) + a.shape[1], :3] = a[:, :, :3]
+        img.pixels.foreach_set(px.ravel())
         img.filepath_raw = os.path.join(self.out, f"{self.name}_Texture.png"); img.file_format = "PNG"; img.save()
         return img
 
     def _material(self, img, glow):
         m = bpy.data.materials.new(self.name + ("_Glow" if glow else "")); m.use_nodes = True
         nt = m.node_tree; bsdf = nt.nodes["Principled BSDF"]
-        tx = nt.nodes.new("ShaderNodeTexImage"); tx.image = img; tx.interpolation = "Closest"
+        tx = nt.nodes.new("ShaderNodeTexImage"); tx.image = img; tx.interpolation = "Linear"
         nt.links.new(tx.outputs["Color"], bsdf.inputs["Base Color"])
         bsdf.inputs["Roughness"].default_value = 0.42
         if glow:
